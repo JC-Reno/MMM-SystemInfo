@@ -1,5 +1,5 @@
 const NodeHelper = require("node_helper");
-const {execSync} = require('child_process');
+const {exec} = require('child_process');
 const Log = require("logger");
 const os = require('os');
 
@@ -15,16 +15,16 @@ module.exports = NodeHelper.create({
         }
     },    
 
-    getStats: function () {
+    getStats: async function () {
         const self = this;
         this.stats = {
-            cpuUsage: this.getCpuUsage(),
-            ramUsage: this.getRamUsage(),
-            diskUsage: this.getAvailableSpacePercentage(),
-            cpuTemperature: this.getCpuTemperature(),
+            cpuUsage: await this.getCpuUsage(),
+            ramUsage: await this.getRamUsage(),
+            diskUsage: await this.getAvailableSpacePercentage(),
+            cpuTemperature: await this.getCpuTemperature(),
             privateIp: this.getPrivateIP(),
-            volume: this.getVolume()
-        }
+            volume: await this.getVolume()
+        };
 
         this.stats = JSON.parse(JSON.stringify(this.stats));
         this.sendSocketNotification("STATS", this.stats);
@@ -34,18 +34,18 @@ module.exports = NodeHelper.create({
         }, this.config.updateInterval);        
     },
 
-    getCpuUsage: function() {
-        return this.config.showCpuUsage ? parseFloat(this.exec(this.config.cpuUsageCommand)) : '';
+    getCpuUsage: async function() {
+        return this.config.showCpuUsage ? parseFloat(await this.execCmd(this.config.cpuUsageCommand)) : '';
     },
-    getRamUsage: function() {
-        return this.config.showRamUsage ? parseFloat(this.exec(this.config.ramUsageCommand)) : '';
+    getRamUsage: async function() {
+        return this.config.showRamUsage ? parseFloat(await this.execCmd(this.config.ramUsageCommand)) : '';
     },    
-    getAvailableSpacePercentage: function() {
-        return this.config.showDiskUsage ? this.exec(this.config.diskUsageCommand) : '';
+    getAvailableSpacePercentage: async function() {
+        return this.config.showDiskUsage ? await this.execCmd(this.config.diskUsageCommand) : '';
     },    
-    getCpuTemperature: function() {
+    getCpuTemperature: async function() {
         if (this.config.showCpuTemperature) {
-            const t = this.exec(this.config.cpuTemperatureCommand);
+            const t = await this.execCmd(this.config.cpuTemperatureCommand);
             return this.convertTemperature(t);
         }
     },    
@@ -62,17 +62,21 @@ module.exports = NodeHelper.create({
             return null; // Return null if no private IP found
         }
     },
-    getVolume() {
-        return this.config.showVolume ? parseFloat(this.exec(this.config.showVolumeCommand)) : '0';   
+    getVolume: async function() {
+        return this.config.showVolume ? parseFloat(await this.execCmd(this.config.showVolumeCommand)) : '0';   
     },
 
-    exec: function(cmd){
-        try {
-            const result = execSync(cmd);
-            return result.toString();
-        } catch (error) {
-            Log.error(`${this.name} - Error getting data. Command: ${cmd}`)
-        }        
+    execCmd: function(cmd) {
+        return new Promise((resolve) => {
+            exec(cmd, (error, stdout) => {
+                if (error) {
+                    Log.error(`${this.name} - Error getting data. Command: ${cmd}: ${error.message}`);
+                    resolve('');
+                    return;
+                }
+                resolve(stdout.toString());
+            });
+        });
     },
     
     convertTemperature: function(temperature) {
