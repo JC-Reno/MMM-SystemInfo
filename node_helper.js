@@ -6,6 +6,7 @@ const os = require('os');
 module.exports = NodeHelper.create({
     start: function () {
         Log.log("Starting node helper: " + this.name);
+        this.isFetching = false;
     },
 
     socketNotificationReceived: function (notification, payload) {
@@ -16,29 +17,49 @@ module.exports = NodeHelper.create({
     },    
 
     getStats: async function () {
+        if (this.isFetching) {
+            return;
+        }
+
+        this.isFetching = true;
         const self = this;
-        this.stats = {
-            cpuUsage: await this.getCpuUsage(),
-            ramUsage: await this.getRamUsage(),
-            diskUsage: await this.getAvailableSpacePercentage(),
-            cpuTemperature: await this.getCpuTemperature(),
-            privateIp: this.getPrivateIP(),
-            volume: await this.getVolume()
-        };
+        try {
+            this.stats = {
+                cpuUsage: await this.getCpuUsage(),
+                ramUsage: await this.getRamUsage(),
+                diskUsage: await this.getAvailableSpacePercentage(),
+                cpuTemperature: await this.getCpuTemperature(),
+                privateIp: this.getPrivateIP(),
+                volume: await this.getVolume()
+            };
 
-        this.stats = JSON.parse(JSON.stringify(this.stats));
-        this.sendSocketNotification("STATS", this.stats);
-
-        setTimeout(function () {
-            self.getStats();
-        }, this.config.updateInterval);        
+            this.stats = JSON.parse(JSON.stringify(this.stats));
+            this.sendSocketNotification("STATS", this.stats);
+        } finally {
+            this.isFetching = false;
+            setTimeout(function () {
+                self.getStats();
+            }, self.config.updateInterval);
+        }
     },
 
     getCpuUsage: async function() {
-        return this.config.showCpuUsage ? parseFloat(await this.execCmd(this.config.cpuUsageCommand)) : '';
+        if (!this.config.showCpuUsage) {
+            return "";
+        }
+
+        const output = await this.execCmd(this.config.cpuUsageCommand);
+        const value = parseFloat(output);
+        return Number.isFinite(value) ? value : 0;
     },
     getRamUsage: async function() {
-        return this.config.showRamUsage ? parseFloat(await this.execCmd(this.config.ramUsageCommand)) : '';
+        if (!this.config.showRamUsage) {
+            return "";
+        }
+
+        const output = await this.execCmd(this.config.ramUsageCommand);
+        const value = parseFloat(output);
+        return Number.isFinite(value) ? value : 0;
     },    
     getAvailableSpacePercentage: async function() {
         return this.config.showDiskUsage ? await this.execCmd(this.config.diskUsageCommand) : '';
@@ -63,19 +84,36 @@ module.exports = NodeHelper.create({
         }
     },
     getVolume: async function() {
-        return this.config.showVolume ? parseFloat(await this.execCmd(this.config.showVolumeCommand)) : '0';   
+        if (!this.config.showVolume) {
+            return 0;
+        }
+
+        const command = this.config.showVolumeCommand || this.config.volumeCommand;
+        const output = await this.execCmd(command);
+        const value = parseFloat(output);
+        return Number.isFinite(value) ? value : 0;
     },
 
     execCmd: function(cmd) {
         return new Promise((resolve) => {
-            exec(cmd, (error, stdout) => {
-                if (error) {
-                    Log.error(`${this.name} - Error getting data. Command: ${cmd}: ${error.message}`);
-                    resolve('');
-                    return;
-                }
-                resolve(stdout.toString());
-            });
+            if (typeof cmd !== "string" || cmd.trim() === "") {
+                resolve("");
+                return;
+            }
+
+            try {
+                exec(cmd, { timeout: 4000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+                    if (error) {
+                        Log.error(`${this.name} - Error getting data. Command: ${cmd}: ${error.message}`);
+                        resolve("");
+                        return;
+                    }
+                    resolve(stdout.toString().trim());
+                });
+            } catch (error) {
+                Log.error(`${this.name} - Failed to execute command: ${cmd}: ${error.message}`);
+                resolve("");
+            }
         });
     },
     
